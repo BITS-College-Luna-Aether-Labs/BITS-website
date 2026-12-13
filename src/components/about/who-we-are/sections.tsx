@@ -50,7 +50,7 @@ function YouTubeFacade({ videoId, title }: { videoId: string; title: string }) {
   );
 }
 
-export function SectionHeader({ icon: Icon, label, title }: { icon: React.ElementType; label: string; title: string }) {
+function SectionHeader({ icon: Icon, label, title }: { icon: React.ElementType; label: string; title: string }) {
   return (
     <div className="mb-6 flex items-center gap-3">
       <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-50 text-bits-green dark:bg-emerald-950/40">
@@ -64,7 +64,7 @@ export function SectionHeader({ icon: Icon, label, title }: { icon: React.Elemen
   );
 }
 
-export function ContentCard({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+function ContentCard({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
     <section
       className={`scroll-mt-24 rounded-[2rem] border border-emerald-950/8 bg-[var(--bits-surface)] p-6 shadow-[0_18px_50px_rgba(15,23,42,0.06)] sm:p-8 dark:border-white/10 ${className}`}

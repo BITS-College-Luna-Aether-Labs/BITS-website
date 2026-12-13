@@ -30,5 +30,4 @@ export const CARD_HOVER_LIGHT = {
 
 // REVEAL STAGGER (for scroll-triggered animations)
 export const STAGGER_FAST = { staggerChildren: 0.08 };
-export const STAGGER_NORMAL = { staggerChildren: 0.12 };
 export const STAGGER_SLOW = { staggerChildren: 0.16 };

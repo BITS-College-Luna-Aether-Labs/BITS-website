@@ -17,7 +17,8 @@ const GetInTouchSection = dynamic(
 );
 
 export const metadata: Metadata = {
-  title: `${SITE.name}: ${SITE.tagline}`,
+  // Absolute, or the layout would append the college name a second time.
+  title: { absolute: `${SITE.name}: ${SITE.tagline}` },
   description: SITE.description,
   alternates: {
     canonical: "/",

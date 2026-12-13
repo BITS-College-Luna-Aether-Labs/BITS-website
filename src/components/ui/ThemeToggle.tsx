@@ -1,7 +1,8 @@
 /** Dark/light toggle button — animated icon swap with spring physics */
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useTheme } from "@/components/providers/ThemeProvider";
 import { SPRING_HOVER } from "@/lib/motion-presets";
 

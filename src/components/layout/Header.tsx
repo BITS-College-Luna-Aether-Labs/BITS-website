@@ -4,7 +4,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useInteractionMotion } from "@/hooks/useInteractionMotion";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { APPLY_URL, NAV_ITEMS, isActiveHref } from "@/lib/constants/navigation";
@@ -386,13 +387,9 @@ export function Header() {
                 return (
                   <motion.li
                     key={item.label}
-                    {...(shouldReduce
-                      ? {}
-                      : {
-                          initial: { opacity: 1, y: -4 },
-                          animate: { opacity: 1, y: 0 },
-                          transition: { delay: index * 0.05, ...SPRING_GENTLE },
-                        })}
+                    initial={{ opacity: 1, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: index * 0.05, ...SPRING_GENTLE }}
                   >
                     <NavLink href={item.href ?? "/"} isActive={isActive}>
                       {item.label}

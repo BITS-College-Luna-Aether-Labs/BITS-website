@@ -1,7 +1,7 @@
 "use client";
 
-import { useReducedMotion } from "framer-motion";
 import { useEffect, useState } from "react";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 
 /** Prevents SSR/hydration blank screens: content stays visible until
  *  the client is ready to run Framer Motion animations. Returns

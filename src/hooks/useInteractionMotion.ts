@@ -1,6 +1,6 @@
 "use client";
 
-import { useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useMotionSafe } from "@/hooks/useMotionSafe";
 import {
   HOVER_LIFT,

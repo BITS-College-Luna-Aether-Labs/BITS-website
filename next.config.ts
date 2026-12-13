@@ -3,6 +3,9 @@ import type { NextConfig } from "next";
 const isDev = process.env.NODE_ENV !== "production";
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  // The Docker image runs the standalone server; `next start` needs the default.
+  output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   images: {
     formats: ["image/avif", "image/webp"],
     // Cap widths — default deviceSizes includes 3840 which overserved the hero on mobile

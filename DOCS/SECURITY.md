@@ -32,9 +32,10 @@ CSP is built **per request** in `src/middleware.ts` and set on both request and 
 | `default-src` | `'self'` |
 | `script-src` | `'self'` + `'nonce-<uuid>'` + SHA-256 hashes for theme + error reporter; **`'unsafe-eval'` only in development** |
 | `style-src` | `'self' 'unsafe-inline'` |
-| `img-src` | `'self' data: blob: https://i.ytimg.com` |
+| `img-src` | `'self' data: blob: https://i.ytimg.com https://api.bitscollege.edu.et` |
+| `media-src` | `'self' https://api.bitscollege.edu.et` |
 | `font-src` | `'self' data:` |
-| `connect-src` | `'self'` (covers `/api/error` beacons) |
+| `connect-src` | `'self' https://api.bitscollege.edu.et` (`'self'` covers `/api/error` beacons) |
 | `object-src` | `'none'` |
 | `base-uri` | `'self'` |
 | `form-action` | `'self' https://applications.bitscollege.edu.et` |
@@ -85,7 +86,7 @@ Nginx may add `X-Robots-Tag` and DNS prefetch — see [DEPLOYMENT.md](./DEPLOYME
 
 ### 4.1 Rendering
 
-- No `dangerouslySetInnerHTML` for user-supplied content (only trusted inline scripts / JSON-LD in layout).
+- `dangerouslySetInnerHTML` is used for trusted inline scripts, JSON-LD, and article HTML from the CMS, which the CMS sanitizes when saving and again when sending. The CSP blocks scripts if that ever fails.
 - React escapes dynamic text by default.
 - No third-party analytics or chat widgets in the bundle.
 
@@ -120,6 +121,8 @@ No secrets in client storage.
 - Prefer Bun lockfile (`bun.lock`) for reproducible Docker installs.
 - Run `bun audit` / `npm audit` before production releases.
 - Keep Next.js and React on current patched minors.
+- `overrides` in `package.json` raises `postcss` and `sharp` above the vulnerable versions Next.js asks for. Remove them once Next.js does this itself.
+- Docker installs from `bun.lock`; after changing dependencies, update it as well as `package-lock.json`.
 
 ---
 
@@ -134,10 +137,9 @@ Report vulnerabilities to BITS College IT via `info@bitscollege.edu.et`.
 - [ ] CSP hashes match current `THEME_SCRIPT` / `ERROR_REPORTER_SCRIPT`
 - [ ] HTTPS + HSTS verified behind Nginx
 - [ ] `/api/pdf` rejects non-allowlisted names
-- [ ] No `.env` secrets committed (none required today)
+- [ ] `CMS_REVALIDATE_SECRET` set, equal to the CMS's `WEBSITE_REVALIDATE_SECRET`, and not committed
 - [ ] Docker app runs as non-root `nextjs` user
 - [ ] Firewall exposes only 22/80/443
-- [ ] `output: "standalone"` present if deploying via current Dockerfile
 
 ---
 

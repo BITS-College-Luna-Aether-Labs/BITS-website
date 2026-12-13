@@ -24,10 +24,11 @@ This is the **public marketing website** for BITS College — built with **Next.
               Next.js server (Bun, port 3333)
               ── Server Components render pages
               ── src/middleware.ts sets CSP headers
-              ── 3 internal API routes:
+              ── 4 internal API routes:
                     /api/pdf     (serves 2 whitelisted PDFs from /public)
                     /api/error   (receives client-side error reports, logs them)
-                    /api/cms     (proxies paginated post lists to the browser)
+                    /api/media   (streams CMS images and videos to the browser)
+                    /api/revalidate (called by the CMS after a content change)
                             │
                             │  server-side HTTPS fetch (not a browser request)
                             ▼
@@ -40,10 +41,9 @@ This is the **public marketing website** for BITS College — built with **Next.
 ### How the pieces actually communicate
 
 1. **Browser → nginx → Next.js server:** every normal page request. nginx terminates TLS and proxies to the Next.js container on port 3333.
-2. **Next.js server → CMS (server-side only):** the `/college-news` and `/college-news/[slug]` pages, and the sitemap, call functions in `src/lib/cms.ts` which `fetch()` the CMS's public API directly from the Next.js **server** (not the browser) at build/request time, using the `CMS_API_URL` environment variable. This is a plain HTTPS server-to-server call — CORS does not apply here because CORS is a browser-enforced mechanism.
-3. **Browser → CMS (client-side, for two things only):**
-   - **Images/video** referenced in a post are rendered as `<img src="https://api.bitscollege.edu.et/api/media/123">` — the *browser* loads these directly from the CMS's domain. This is why the CMS must have CORS/CSP configured to allow it (see Section 5).
-   - **Pagination clicks** on `/college-news` call this project's *own* `/api/cms` route (same-origin, no CORS needed at all), which internally re-fetches from the CMS server-side and returns simplified JSON to the browser. This was a deliberate design choice: the browser never talks to the CMS's JSON API directly, only to images.
+2. **Next.js server → CMS (server-side only):** the `/college-news` and `/college-news/[slug]` pages, and the sitemap, call functions in `src/lib/cms.ts` which `fetch()` the CMS's public API directly from the Next.js **server** (not the browser) at request time (cached for a minute), using the `CMS_API_URL` environment variable. This is a plain HTTPS server-to-server call — CORS does not apply here because CORS is a browser-enforced mechanism.
+3. **Browser → this site → CMS, for media:** images and videos in posts load from this site's own `/api/media/<id>`, which streams them from the CMS. The browser never contacts the CMS, so no CORS setup is needed.
+   **CMS → Next.js server, after a change:** the CMS calls `POST /api/revalidate` with a shared secret, and the next visit shows the new content. If that call cannot get through, the change still appears once the one-minute cache expires.
 4. **No authentication happens on this project.** There's no login, no user accounts, no sessions here — that's entirely inside the CMS. This site is 100% public-read.
 
 ### Production deployment flow (the short version)
@@ -77,7 +77,7 @@ There is no database here, so this server only needs to run the Next.js app + ng
 - **Node.js is not required on the host** — everything runs inside the Bun-based Docker image.
 
 ### Required dependencies (from `package.json`)
-Production dependencies: `next` (15.x), `react`/`react-dom` (19.x), `dompurify` (sanitizes CMS-sourced HTML before rendering), `framer-motion`, `lucide-react`. All are installed automatically by `bun install` inside the Docker build — you never install these manually.
+Production dependencies: `next` (15.x), `react`/`react-dom` (19.x), `framer-motion`, `lucide-react`. All are installed automatically by `bun install` inside the Docker build — you never install these manually.
 
 ### Required external services
 - **The BITS-CMS API**, reachable over HTTPS at whatever URL you set `CMS_API_URL` to. This project cannot show News & Events content without it, though the rest of the site (all the static marketing pages) works fine even if the CMS is completely down — see Section 6 and 7 for what "down" looks like.
@@ -92,9 +92,10 @@ Production dependencies: `next` (15.x), `react`/`react-dom` (19.x), `dompurify` 
 | `NEXT_TELEMETRY_DISABLED` | Recommended, set to `1` | Stops Next.js from phoning home usage stats | build time |
 | `PORT` | Yes, `3333` | Port the Next.js server listens on inside the container | Dockerfile, `docker-compose.yml` |
 | `HOSTNAME` | Yes, `0.0.0.0` | Makes the server listen on all interfaces inside the container, not just `localhost` — without this, nginx can't reach it | Dockerfile |
-| `CMS_API_URL` | Yes | Full base URL of the CMS API, e.g. `https://api.bitscollege.edu.et`. **This is not documented in the project's own `DOCS/DEPLOYMENT.md`** — that file predates the CMS integration and only lists `NODE_ENV`/`NEXT_TELEMETRY_DISABLED`/`PORT`/`HOSTNAME`. I confirmed by reading `src/lib/cms.ts` and `docker-compose.yml` that `CMS_API_URL` is real and required; the docs are just stale. Don't skip it. | `src/lib/cms.ts` |
+| `CMS_API_URL` | Yes | Full base URL of the CMS API, e.g. `https://api.bitscollege.edu.et`. | `src/lib/cms.ts` |
+| `CMS_REVALIDATE_SECRET` | Recommended | Shared secret for `/api/revalidate`. Must equal `WEBSITE_REVALIDATE_SECRET` in the CMS. Generate with `openssl rand -hex 32` | `src/app/api/revalidate/route.ts` |
 
-There are **no secrets** in this project — no API keys, no passwords, nothing sensitive. Everything above is safe to put directly in `docker-compose.yml` or a plain `.env` file without special vault/secrets-manager handling.
+`CMS_REVALIDATE_SECRET` is the only secret here: keep it in `.env`, never in git. Everything else above is safe to put directly in `docker-compose.yml` or a plain `.env` file without special vault/secrets-manager handling.
 
 ---
 
@@ -150,7 +151,7 @@ sudo chown $USER:$USER /opt/bits-home
 ### 3.5 Point DNS at this server
 In your domain registrar / DNS provider, create an **A record** (and **AAAA** if you have an IPv6 address) for your chosen hostname (e.g. `www.bitscollege.edu.et`) pointing at this server's public IP address.
 
-**Why:** SSL certificate issuance (Section 4.6) requires the domain to already resolve to this server — Let's Encrypt verifies you control the domain by making an HTTP request to it.
+**Why:** SSL certificate issuance (Section 4.5) requires the domain to already resolve to this server — Let's Encrypt verifies you control the domain by making an HTTP request to it.
 
 **Verify** (after DNS propagates, which can take a few minutes to a few hours):
 ```bash
@@ -169,24 +170,8 @@ git clone <your-repo-url> .
 ```
 (Or `scp`/upload the code if you're not using git — either way it needs to end up in `/opt/bits-home`.)
 
-### 4.2 ⚠️ Required code fix before building — `output: "standalone"`
-**This is not optional and the build will fail without it.** The `Dockerfile` copies `.next/standalone` out of the build stage:
-```dockerfile
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-```
-But Next.js only produces a `.next/standalone` folder if `next.config.ts` explicitly opts into it. I checked `next.config.ts` in the code you gave me and **this line is missing**. The project's own `DOCS/DEPLOYMENT.md`, `DOCS/ARCHITECTURE.md`, and `DOCS/TECHNICAL_DOCUMENTATION.md` all already flag this as a known outstanding TODO — so this isn't a surprise to the codebase, it just hasn't been done yet. Before your first build, open `next.config.ts` and add:
-
-```ts
-const nextConfig: NextConfig = {
-  output: "standalone",   // ← add this line
-  images: {
-    // ...existing config, unchanged
-  },
-  // ...rest of the file, unchanged
-};
-```
-
-Skipping this means `docker compose build` will either fail outright at the `COPY` step (because the source folder doesn't exist) or, in older Docker versions, silently produce a broken image with no `server.js` — either way the container won't start. Do this before continuing.
+### 4.2 Standalone output
+Nothing to do. The Dockerfile sets `NEXT_OUTPUT=standalone`, and `next.config.ts` then produces the `.next/standalone` folder the image needs.
 
 ### 4.3 Fix the nginx config's placeholder domain
 `nginx/conf.d/bits.conf` ships with a **placeholder** hostname (`yourdomain.com`) in three places — this is intentional in the source (it's meant to be edited per-deployment, not a bug), but it must be changed before this works. Open the file and replace every instance of `yourdomain.com` with your real domain (e.g. `www.bitscollege.edu.et`):
@@ -199,44 +184,39 @@ Create a `.env` file in `/opt/bits-home` (this is read automatically by `docker 
 ```bash
 cat > .env << 'EOF'
 CMS_API_URL=https://api.bitscollege.edu.et
+CMS_REVALIDATE_SECRET=REPLACE_WITH_OUTPUT_OF_openssl_rand_-hex_32
+HTTP_PORT=80
+HTTPS_PORT=443
 EOF
 ```
+`HTTP_PORT` and `HTTPS_PORT` are the ports nginx opens on the server. Without them it uses 8080 and 8443, which suits a server where another web server already owns 80 and 443 and forwards to this one.
+
 The other variables (`NODE_ENV`, `PORT`, `HOSTNAME`, `NEXT_TELEMETRY_DISABLED`) are already hardcoded into `docker-compose.yml` and the `Dockerfile` — you don't need to set them yourself, but you can override `CMS_API_URL` here if the CMS is on a different URL for a staging environment, for example.
 
 **No `.env` file is committed to git** (`.dockerignore` and `.gitignore` both exclude it) — this is correct and expected; you create it fresh on each server.
 
-### 4.5 First boot — HTTP only (required for the SSL certificate step)
-You cannot request an HTTPS certificate before nginx is running and reachable over plain HTTP, so bring everything up first in its normal configuration — the compose file's nginx config already handles both the ACME challenge path and the redirect, so this is actually just:
+### 4.5 Request the SSL certificate
+nginx cannot start until the certificate files exist, so request them **before** the first boot, while port 80 is still free:
+```bash
+docker compose run --rm --no-deps -p 80:80 --entrypoint certbot certbot certonly --standalone \
+  -d www.bitscollege.edu.et --email you@bitscollege.edu.et --agree-tos --no-eff-email
+```
+**What this does:** certbot briefly answers on port 80 so Let's Encrypt can confirm you control the domain, then saves the certificate in `certbot/conf`, which nginx also mounts. `--entrypoint certbot` is needed because the service normally runs the renewal loop instead.
+
+### 4.6 Start everything
 ```bash
 docker compose up -d --build
+docker compose ps
 ```
-**What this does:** builds the `app` image (this is where step 4.2's fix gets used — if you skipped it, this step fails here), starts `app`, `nginx`, and `certbot`. At this point, `https://www.bitscollege.edu.et` will **fail** (no certificate exists yet) but `http://www.bitscollege.edu.et` will redirect to https and also fail — that's expected until the next step.
 
-**Why build and start together:** `docker compose up -d --build` rebuilds the image if the Dockerfile or source changed, then starts containers in the background (`-d` = detached, so it doesn't block your terminal).
-
-### 4.6 Request the SSL certificate
-```bash
-docker compose run --rm certbot certonly \
-  --webroot -w /var/www/certbot \
-  -d www.bitscollege.edu.et \
-  --email you@bitscollege.edu.et \
-  --agree-tos --no-eff-email
-```
-**What this does:** certbot places a verification file under `/var/www/certbot`, which nginx serves at `/.well-known/acme-challenge/` (already configured in `bits.conf`). Let's Encrypt fetches that file over HTTP to confirm you control the domain, then issues a certificate, saved into the `certbot/conf` volume that nginx also mounts.
-
-**Why `--rm`:** this container's only job is to run once and exit; `--rm` cleans it up immediately instead of leaving a stopped container behind.
-
-### 4.7 Restart nginx to pick up the new certificate
-```bash
-docker compose restart nginx
-```
-nginx reads certificate files at startup, so it needs restarting after they first appear.
+### 4.7 Renewal
+Nothing to do. The `certbot` container renews the certificate and nginx reloads itself twice a day to pick it up.
 
 ### 4.8 Verify
 ```bash
 curl -I https://www.bitscollege.edu.et
 ```
-You should get `HTTP/2 200`. If you get a certificate error, double-check Section 4.3 and 4.6 used the exact same domain name.
+You should get `HTTP/2 200`. If you get a certificate error, double-check Section 4.3 and 4.5 used the exact same domain name.
 
 ### On background services, migrations, and process management
 This project has **no background workers, no database, and no migrations** — there's nothing to run beyond the single `app` container. "Process management" here means Docker's own restart policy: `docker-compose.yml` sets `restart: unless-stopped` on every service, so if the container crashes or the server reboots, Docker restarts it automatically. There's no separate PM2/systemd layer needed because Docker is already doing that job.
@@ -253,10 +233,10 @@ Production mode is controlled entirely by `NODE_ENV=production`, already baked i
 Not applicable — this project has no database.
 
 ### API configuration
-The three internal API routes (`/api/pdf`, `/api/error`, `/api/cms`) require no configuration — they have no environment variables of their own and no external dependencies beyond `CMS_API_URL` for `/api/cms`.
+`/api/pdf` and `/api/error` need no configuration. `/api/media` uses `CMS_API_URL`, and `/api/revalidate` uses `CMS_REVALIDATE_SECRET`.
 
 ### CORS configuration
-This project does not need to configure CORS for incoming requests, because it has no browser-facing API that other origins would call. The only cross-origin concern runs the other direction — this site's *browser* loading images from the CMS's domain — which is governed by **Content-Security-Policy**, not CORS, and is already handled in `src/middleware.ts`'s `img-src`/`media-src`/`connect-src` directives, which explicitly allowlist `https://api.bitscollege.edu.et`. **If you ever change the CMS's domain, you must update this file** or images will silently fail to load (blocked by the browser, not a network error — check the browser console, not server logs, if this happens).
+Not needed: browsers load everything, CMS media included, from this site.
 
 ### Authentication configuration
 Not applicable — there is no login on this project.
@@ -265,10 +245,10 @@ Not applicable — there is no login on this project.
 Static files (images, PDFs, videos referenced by the marketing pages) live in `public/` and are baked directly into the Docker image at build time — there's no runtime file upload or external storage bucket. The `/api/pdf` route deliberately only serves two specific whitelisted filenames (`graduate_accreditation.pdf`, `undergraduate_accreditation.pdf`) rather than any arbitrary file from disk — this is a safe design already in the code, not something you need to configure.
 
 ### External service configuration
-The only external service is the CMS, configured via the single `CMS_API_URL` variable covered above.
+The only external service is the CMS, configured via the `CMS_API_URL` and `CMS_REVALIDATE_SECRET` variables covered above.
 
 ### Production build configuration
-`bun run build` (invoked automatically inside the Docker build) runs `next build`, which needs `output: "standalone"` set (Section 4.2) to produce the lean `.next/standalone` server bundle the Dockerfile expects.
+`bun run build` (invoked automatically inside the Docker build) runs `next build`, with `NEXT_OUTPUT=standalone` set by the Dockerfile to produce the lean `.next/standalone` server bundle the Dockerfile expects.
 
 ---
 
@@ -289,7 +269,7 @@ This confirms the Next.js server itself is responding *inside* the container, in
 Open `https://www.bitscollege.edu.et` in a real browser (not just `curl`) and check:
 - The homepage loads with images and styling intact.
 - Open DevTools → Console: there should be **zero** CSP violation errors. If you see `Refused to load the image... violates the following Content Security Policy directive` for a CMS image, see Section 7.
-- Navigate to `/college-news` — this is the page that depends on the CMS being reachable. If the CMS is up, you should see real posts. If the CMS is down, you should see a friendly "temporarily unavailable" message, **not a crashed page** — if you see a Next.js error page instead, that's a bug worth investigating (the code is supposed to catch this).
+- Navigate to `/college-news` — this is the page that depends on the CMS being reachable. If the CMS is up, you should see real posts. If the CMS is down, you should see a friendly "temporarily unavailable" message, **not a crashed page**. The page of a single post shows "Something went wrong" with a Try again button during an outage (status 500 on purpose, so search engines keep the page).
 
 ### Test backend APIs (this project's own routes)
 ```bash
@@ -299,8 +279,8 @@ curl -I "https://www.bitscollege.edu.et/api/pdf?file=undergraduate_accreditation
 curl -I "https://www.bitscollege.edu.et/api/pdf?file=not_a_real_file.pdf"
 # expect: HTTP/2 404 (confirms the whitelist is working)
 
-curl "https://www.bitscollege.edu.et/api/cms?page=1&limit=3"
-# expect: JSON with a "posts" array — this confirms the CMS connection works end-to-end
+curl -i -X POST https://www.bitscollege.edu.et/api/revalidate
+# expect: 401 (the secret is required). Then publish a post in the Studio and check it appears on /college-news
 ```
 
 ### Test database connectivity
@@ -334,7 +314,7 @@ The `app` container has a Docker-level healthcheck already configured in `docker
 ### Build failures
 
 **Symptom:** `docker compose build` fails with something like `COPY failed: file not found` mentioning `.next/standalone`.
-**Cause:** `output: "standalone"` is missing from `next.config.ts` (Section 4.2).
+**Cause:** `NEXT_OUTPUT=standalone` was not set during the build (Section 4.2).
 **Solution:** add the line, then re-run `docker compose up -d --build`.
 
 **Symptom:** build fails during `bun install` with a lockfile mismatch error.
@@ -354,7 +334,7 @@ Not applicable to this project.
 This project doesn't receive cross-origin requests, so you shouldn't see server-side CORS errors here. If you see a browser console error mentioning CORS related to `api.bitscollege.edu.et`, that's actually a CMS-side configuration issue (its `CORS_ORIGIN` env var) — see that project's deployment doc.
 
 ### API connection failures (to the CMS)
-**Symptom:** `/api/cms` returns `502` with `"The news service is temporarily unavailable."`
+**Symptom:** `/college-news` says "temporarily unavailable" and post images do not load.
 **Cause:** the CMS server is down, unreachable, or `CMS_API_URL` is misconfigured.
 **Solution:**
 ```bash
@@ -371,7 +351,7 @@ If this fails from inside the container, it's a network/DNS/CMS-availability iss
 
 **Symptom:** `app` container keeps restarting (`docker compose ps` shows it cycling).
 **Cause:** usually a startup crash — check `docker compose logs app` for the actual error immediately after a restart.
-**Solution:** depends on the error; common ones are a missing `output: "standalone"` (see above, this can also manifest as a runtime crash rather than a build failure depending on Docker version) or a malformed `CMS_API_URL`.
+**Solution:** depends on the error; common ones are a missing `NEXT_OUTPUT=standalone` (see above, this can also manifest as a runtime crash rather than a build failure depending on Docker version) or a malformed `CMS_API_URL`.
 
 ### Permission errors
 **Symptom:** `Permission denied` when running `docker` commands.
@@ -386,7 +366,7 @@ If this fails from inside the container, it's a network/DNS/CMS-availability iss
 
 **Symptom:** browser shows "certificate name mismatch."
 **Cause:** the domain in `nginx/conf.d/bits.conf` doesn't match the domain you actually requested the certificate for.
-**Solution:** these two must be identical strings — re-check Section 4.3 and 4.6.
+**Solution:** these two must be identical strings — re-check Section 4.3 and 4.5.
 
 ### Domain issues
 **Symptom:** `curl` from your own machine works, but the site doesn't load for others.

@@ -26,13 +26,16 @@ Documentation for the public marketing site rebuild of [bitscollege.edu.et](http
 
 ## Quick orientation
 
-This is a **content-driven college homepage** with no database, no auth, and no CMS. Pages are React components fed by TypeScript constants and static files under `public/images/`.
+This is a **content-driven college homepage** with no database or auth of its own. News & Events come from the BITS CMS API; every other page is a React component fed by TypeScript constants and static files under `public/images/`.
 
 ```
 Internet → Nginx (80/443) → Next.js app (:3333)
                               ├── SSR / static pages
                               ├── /api/pdf   (allowlisted accreditation PDFs)
-                              └── /api/error (client error beacon)
+                              ├── /api/error (client error beacon)
+                              ├── /api/media/[id]  (CMS images and videos)
+                              ├── /api/revalidate  (called by the CMS after a change)
+                              └── server-side fetch → BITS CMS API
 ```
 
 Local start:

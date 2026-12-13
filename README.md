@@ -17,16 +17,17 @@ Pixel-faithful Next.js rebuild of the [BITS College](https://www.bitscollege.edu
 | Deploy | Docker (Bun) · Nginx · Certbot |
 
 **Dev / prod port:** `3333`  
-**No database, auth, or CMS** — copy lives in TypeScript; media under `public/images/`.
+**News & Events come from the BITS CMS** (separate project); all other copy lives in TypeScript, with media under `public/images/`.
 
 ## Quick start
 
 ```bash
 bun install
+cp .env.example .env.local   # CMS_API_URL and CMS_REVALIDATE_SECRET
 bun run dev
 ```
 
-Open [http://localhost:3333](http://localhost:3333).
+Open [http://localhost:3333](http://localhost:3333). Start the CMS API as well (port 3000), or News & Events shows a "temporarily unavailable" message.
 
 If you see an application error or a blank/unstyled page, clear the Next.js cache:
 
@@ -82,7 +83,7 @@ bun run start
 ```
 
 For production containers, see [DOCS/DEPLOYMENT.md](./DOCS/DEPLOYMENT.md).  
-**Note:** the Dockerfile expects Next `output: "standalone"` — confirm that is set in `next.config.ts` before `docker compose build`.
+The Dockerfile sets `NEXT_OUTPUT=standalone`, which `next.config.ts` turns into the standalone build it needs.
 
 ## License
 

@@ -26,7 +26,8 @@
 │  ├── Root layout (fonts, providers, Header, Footer)         │
 │  ├── Home + dedicated routes + [slug] dynamic pages         │
 │  ├── Middleware (CSP nonce + hashes)                        │
-│  └── Route handlers: /api/pdf, /api/error                   │
+│  └── Route handlers: /api/pdf, /api/error, /api/media,      │
+│      /api/revalidate                                        │
 └───────────────────────────┬─────────────────────────────────┘
                             │
 ┌───────────────────────────▼─────────────────────────────────┐
@@ -42,9 +43,10 @@
 | `https://applications.bitscollege.edu.et` | Apply Now / admissions portal (`APPLY_URL`) |
 | `https://online.bitscollege.edu.et` | Online learning (nav external link) |
 | YouTube embeds + `i.ytimg.com` thumbnails | News / virtual tour (`frame-src` / `img-src`) |
+| BITS CMS API (`CMS_API_URL`) | News & Events, fetched by the server and cached for a minute |
 | Google Maps short link | Campus location CTA |
 
-There is **no backend datastore**. Copy and structured lists live in `src/lib/constants/*` and inside content components.
+This project has **no datastore of its own**. News & Events live in the CMS; other copy and structured lists live in `src/lib/constants/*` and inside content components.
 
 ---
 
@@ -140,18 +142,18 @@ Two patterns coexist:
 
 | Path | Page file | Content component |
 |---|---|---|
-| `/` | `app/page.tsx` | Home sections + `AnnouncementPopupLoader` |
-| `/who-we-are` | `app/who-we-are/page.tsx` | `WhoWeAreContent` |
-| `/facilities` | `app/facilities/page.tsx` | `FacilitiesContent` |
-| `/partners-and-clients` | `app/partners-and-clients/page.tsx` | `PartnersAndClientsContent` |
-| `/faculty` | `app/faculty/page.tsx` | `FacultyContent` |
-| `/undergraduate-program` | `app/undergraduate-program/page.tsx` | `UndergraduateProgramContent` |
-| `/student-support` | `app/student-support/page.tsx` | `StudentSupportContent` |
-| `/college-news` | `app/college-news/page.tsx` | `NewsEventsContent` |
+| `/` | `app/(pages)/page.tsx` | Home sections + `AnnouncementPopupLoader` |
+| `/who-we-are` | `app/(pages)/who-we-are/page.tsx` | `WhoWeAreContent` |
+| `/facilities` | `app/(pages)/facilities/page.tsx` | `FacilitiesContent` |
+| `/partners-and-clients` | `app/(pages)/partners-and-clients/page.tsx` | `PartnersAndClientsContent` |
+| `/faculty` | `app/(pages)/faculty/page.tsx` | `FacultyContent` |
+| `/undergraduate-program` | `app/(pages)/undergraduate-program/page.tsx` | `UndergraduateProgramContent` |
+| `/student-support` | `app/(pages)/student-support/page.tsx` | `StudentSupportContent` |
+| `/college-news` | `app/college-news/page.tsx` | `CmsNewsList` |
 
 ### 4.2 Dynamic `[slug]` routes
 
-Defined in `src/app/[slug]/page.tsx` via `PAGE_TITLES` (all have real content components):
+Defined in `src/app/(pages)/[slug]/page.tsx` via `PAGE_TITLES` (all have real content components):
 
 | Slug | Component |
 |---|---|
@@ -224,7 +226,6 @@ AnnouncementPopupLoader     (client-only dynamic, ssr: false)
   └── AnnouncementPopup
 ```
 
-`AnnouncementSection.tsx` still exists but is **not** mounted.
 
 ### 5.3 Content component pattern
 
@@ -303,9 +304,10 @@ Accreditation PDFs: `public/images/About-Who-we-are/`. UI opens them via **publi
 | `lib/constants/site.ts` | `SITE`, Why BITS cards, program cards, contact cards |
 | `lib/constants/navigation.ts` | Nav, footer links, socials, apply URL |
 | `about/who-we-are/data.ts` | Tabs, mission, values, accreditation items |
-| Inline arrays in content components | Faculty, news, facilities, partners, scholarships, … |
+| BITS CMS, via `lib/cms.ts` | News & Events (list, detail, sitemap) |
+| Inline arrays in content components | Faculty, facilities, partners, scholarships, … |
 
-Changing content = edit TypeScript or replace files in `public/images/`.
+News & Events are edited in the CMS Studio. Changing anything else = edit TypeScript or replace files in `public/images/`.
 
 ---
 
@@ -318,7 +320,7 @@ Changing content = edit TypeScript or replace files in `public/images/`.
 | Start | `bun run start` | Production server `:3333` |
 | Docker | `docker compose up` | `app` + `nginx` + `certbot` |
 
-Dockerfile expects `.next/standalone`. Ensure `output: "standalone"` in `next.config.ts` before Docker builds — see [DEPLOYMENT.md](./DEPLOYMENT.md).
+The Dockerfile sets `NEXT_OUTPUT=standalone` to produce `.next/standalone` — see [DEPLOYMENT.md](./DEPLOYMENT.md).
 
 ---
 
@@ -328,7 +330,6 @@ Dockerfile expects `.next/standalone`. Ensure `output: "standalone"` in `next.co
 |---|---|---|
 | `bun run test:visual` | `scripts/visual-check.ts` | Overflow + hero visibility vs `:3333` |
 | `bun run extract:live` | `scripts/extract-live-dom.ts` | Live site DOM/style capture |
-| (manual) | `scripts/debug-page.ts` | Local console / screenshot dump |
 
 Artifacts under `analysis/` are gitignored.
 

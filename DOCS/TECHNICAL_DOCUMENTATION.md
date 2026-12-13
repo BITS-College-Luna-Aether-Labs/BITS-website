@@ -33,15 +33,17 @@ Authoritative reference for routes, components, APIs, constants, and assets. Com
 | File | Role |
 |---|---|
 | `src/app/layout.tsx` | Root shell, fonts, providers, SEO, JSON-LD |
-| `src/app/page.tsx` | Homepage |
+| `src/app/(pages)/page.tsx` | Homepage |
 | `src/app/globals.css` | Design tokens + component classes |
-| `src/app/loading.tsx` | Route loading UI |
 | `src/app/error.tsx` | Segment error boundary |
 | `src/app/global-error.tsx` | Root error boundary |
 | `src/app/not-found.tsx` | Branded 404 |
 | `src/app/sitemap.ts` | XML sitemap |
 | `src/app/api/pdf/route.ts` | PDF allowlist proxy |
 | `src/app/api/error/route.ts` | Client error ingest |
+| `src/app/api/media/[id]/route.ts` | CMS image and video proxy |
+| `src/app/api/revalidate/route.ts` | Cache refresh called by the CMS |
+| `src/lib/cms.ts` | All reads from the CMS API |
 | `src/middleware.ts` | CSP nonce + policy |
 
 ### 2.2 Dedicated pages
@@ -55,7 +57,8 @@ Authoritative reference for routes, components, APIs, constants, and assets. Com
 | `/faculty` | `FacultyContent` |
 | `/undergraduate-program` | `UndergraduateProgramContent` |
 | `/student-support` | `StudentSupportContent` |
-| `/college-news` | `NewsEventsContent` |
+| `/college-news` | `CmsNewsList` (`?type=news` or `?type=events`, `?page=`) |
+| `/college-news/[slug]` | `PostDetailClient` |
 
 ### 2.3 `[slug]` pages (all content-backed)
 
@@ -96,7 +99,6 @@ Footer also links Tuition and accreditation deep links into Who We Are.
 | `AnnouncementPopupLoader` | Client-only wrapper (`ssr: false`) → `AnnouncementPopup` |
 | `AnnouncementPopup` | Class of 2026 modal; `sessionStorage` key `bits_announcement_shown` |
 
-Legacy unused: `AnnouncementSection.tsx`.
 
 ---
 
@@ -141,7 +143,8 @@ Legacy unused: `AnnouncementSection.tsx`.
 
 | Component | Highlights |
 |---|---|
-| `NewsEventsContent` | Card feed (~18 items: images, local MP4, YouTube); play/pause overlays |
+| `CmsNewsList` | Paginated card feed from the CMS (images, MP4, YouTube); play/pause overlays |
+| `PostDetailClient` | Detail page for any CMS post |
 | `InaugurationContent` | Event detail |
 | `StudentAppreciationNightContent` | Event detail |
 | `WorkshopContent` | Event detail |
@@ -149,18 +152,7 @@ Legacy unused: `AnnouncementSection.tsx`.
 | `BootcampContent` | Summer bootcamp detail |
 | `ScholarshipRecipientsContent` | 2023/24 recipients |
 
-```ts
-type NewsItem = {
-  title: string;
-  date: string;
-  excerpt: string;
-  image?: { src: string; alt: string };
-  videoId?: string;   // YouTube
-  videoSrc?: string;  // local MP4
-  href?: string;
-  noButton?: true;
-};
-```
+The CMS response types are in `src/lib/cms-types.ts`.
 
 ---
 
@@ -235,6 +227,14 @@ Responses: `200` PDF (`inline`, `Cache-Control: public, max-age=3600`) or `404`.
 ### 7.2 `POST /api/error`
 
 Accepts JSON or text; logs server-side; returns `204`.
+
+### 7.3 `GET /api/media/[id]`
+
+Streams an image or video from the CMS, including `Range` requests. Only media used by published content is available.
+
+### 7.4 `POST /api/revalidate`
+
+Called by the CMS after a content change. Needs `Authorization: Bearer <CMS_REVALIDATE_SECRET>`, otherwise `401`. Clears the cached CMS data so the next visit is up to date.
 
 ---
 
@@ -313,8 +313,7 @@ News MP4s are the largest bandwidth cost.
 
 ## 12. Known gaps (current)
 
-1. **`output: "standalone"`** — Dockerfile copies `.next/standalone`, but `next.config.ts` does not currently declare it. Add before Docker production builds.
-2. **`AnnouncementSection`** — unused on home; candidate for removal or reuse.
+1. **`output: "standalone"`** — produced only when `NEXT_OUTPUT=standalone` is set, which the Dockerfile does.
 3. **ITS undergrad page** — removed; permanent redirect to `/undergraduate-program`. JSON-LD still names the program with that URL.
 
 ---

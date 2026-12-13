@@ -1,25 +1,29 @@
 "use client";
 
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, useInView } from "framer-motion";
 import Image from "next/image";
 import Link from "next/link";
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState, useRef } from "react";
 import {
   ChevronLeft,
   ChevronRight,
   Loader2,
   Pause,
   Play,
+  MapPin,
   Newspaper,
 } from "lucide-react";
+import { YouTubePlayer } from "./YouTubePlayer";
 import type { CmsPostListItem } from "@/lib/cms-types";
+import { postDate, stripHtml } from "@/lib/news-format";
 
 type Props = {
-  posts: CmsPostListItem[];
-  totalPages: number;
+  /** Null when the CMS could not be reached. */
+  posts: CmsPostListItem[] | null;
+  emptyLabel: string;
   currentPage: number;
-  onPageChange: (page: number) => void;
-  error?: string | null;
+  /** One link per page, in order. */
+  pageHrefs: string[];
 };
 
 const containerVariants = {
@@ -39,80 +43,6 @@ const itemVariants = {
   },
 };
 
-function extractYouTubeId(url: string | null): string | null {
-  if (!url) return null;
-  try {
-    const parsed = new URL(url);
-    const host = parsed.hostname.replace(/^www\./, "");
-    if (host === "youtu.be") return parsed.pathname.slice(1) || null;
-    if (
-      host === "youtube.com" ||
-      host === "m.youtube.com" ||
-      host === "youtube-nocookie.com"
-    ) {
-      if (parsed.pathname === "/watch") return parsed.searchParams.get("v");
-      if (parsed.pathname.startsWith("/embed/"))
-        return parsed.pathname.split("/")[2] || null;
-      if (parsed.pathname.startsWith("/shorts/"))
-        return parsed.pathname.split("/")[2] || null;
-    }
-  } catch {
-    // not a valid URL
-  }
-  return null;
-}
-
-function YouTubeFacade({
-  embedUrl,
-  title,
-}: {
-  embedUrl: string;
-  title: string;
-}) {
-  const [activated, setActivated] = useState(false);
-  const videoId = extractYouTubeId(embedUrl);
-
-  if (activated) {
-    return (
-      <iframe
-        src={`${embedUrl}?rel=0&modestbranding=1&autoplay=1`}
-        title={title}
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-        allowFullScreen
-        className="h-full w-full"
-      />
-    );
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={() => setActivated(true)}
-      className="relative h-full w-full cursor-pointer"
-      aria-label={`Play ${title}`}
-    >
-      {videoId ? (
-        <img
-          src={`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          className="absolute inset-0 h-full w-full object-cover"
-        />
-      ) : (
-        <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-lime-50 to-slate-100 dark:from-gray-800 dark:to-gray-900">
-          <Play className="h-12 w-12 text-bits-green" />
-        </div>
-      )}
-      <span className="absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full">
-        <span className="flex h-16 w-16 items-center justify-center rounded-full bg-bits-green/90 text-white shadow-lg transition-transform hover:scale-110">
-          <Play className="ml-1 h-7 w-7 fill-current" />
-        </span>
-      </span>
-    </button>
-  );
-}
-
 function LocalVideo({
   src,
   title,
@@ -121,92 +51,48 @@ function LocalVideo({
   title: string;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [shouldLoad, setShouldLoad] = useState(false);
+  // Near the viewport the browser fetches just enough to show the first frame.
+  const isNear = useInView(videoRef, { once: true, margin: "200px" });
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
-  const [isVideoReady, setIsVideoReady] = useState(false);
-  const [pendingPlay, setPendingPlay] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
 
-  const pauseOtherVideos = useCallback((currentVideo: HTMLVideoElement) => {
+  const toggleVideo = () => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (!video.paused) {
+      video.pause();
+      return;
+    }
+    setIsStarting(true);
+    video.play().catch(() => setIsStarting(false));
+  };
+
+  const onPlay = () => {
     document
       .querySelectorAll<HTMLVideoElement>("video[data-news-video]")
       .forEach((video) => {
-        if (video !== currentVideo) video.pause();
+        if (video !== videoRef.current) video.pause();
       });
-  }, []);
-
-  const toggleVideo = () => {
-    if (!shouldLoad) {
-      setShouldLoad(true);
-      setPendingPlay(true);
-      return;
-    }
-
-    const video = videoRef.current;
-    if (!video) return;
-
-    if (video.paused) {
-      pauseOtherVideos(video);
-      void video.play();
-    } else {
-      video.pause();
-    }
+    setIsVideoPlaying(true);
   };
-
-  useEffect(() => {
-    if (!shouldLoad || !pendingPlay) return;
-    const video = videoRef.current;
-    if (!video) return;
-
-    const tryPlay = () => {
-      pauseOtherVideos(video);
-      void video.play();
-      setPendingPlay(false);
-    };
-
-    if (video.readyState >= 2) {
-      tryPlay();
-      return;
-    }
-
-    video.addEventListener("loadeddata", tryPlay, { once: true });
-    return () => video.removeEventListener("loadeddata", tryPlay);
-  }, [shouldLoad, pendingPlay, pauseOtherVideos]);
 
   return (
     <>
-      {shouldLoad ? (
-        <video
-          ref={videoRef}
-          src={src}
-          data-news-video
-          playsInline
-          preload="metadata"
-          className="h-full w-full cursor-pointer object-cover"
-          title={title}
-          onLoadedData={() => setIsVideoReady(true)}
-          onPlay={() => {
-            if (videoRef.current) pauseOtherVideos(videoRef.current);
-            setIsVideoPlaying(true);
-          }}
-          onPause={() => setIsVideoPlaying(false)}
-          onEnded={() => setIsVideoPlaying(false)}
-          onClick={toggleVideo}
-        />
-      ) : (
-        <div
-          className="h-full w-full cursor-pointer bg-[var(--bits-surface-muted)]"
-          onClick={toggleVideo}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              toggleVideo();
-            }
-          }}
-          role="button"
-          tabIndex={0}
-          aria-label={`Play ${title}`}
-        />
-      )}
+      <video
+        ref={videoRef}
+        src={isNear ? `${src}#t=0.1` : undefined}
+        data-news-video
+        playsInline
+        preload="metadata"
+        className="h-full w-full cursor-pointer object-cover"
+        title={title}
+        onPlay={onPlay}
+        onPlaying={() => setIsStarting(false)}
+        onPause={() => setIsVideoPlaying(false)}
+        onEnded={() => setIsVideoPlaying(false)}
+        onClick={toggleVideo}
+      />
       <button
         type="button"
         onClick={(event) => {
@@ -228,7 +114,7 @@ function LocalVideo({
           )}
         </span>
       </button>
-      {shouldLoad && !isVideoReady && (
+      {isStarting && (
         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/25">
           <span className="flex items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm font-medium text-white">
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -238,27 +124,6 @@ function LocalVideo({
       )}
     </>
   );
-}
-
-function formatDate(dateStr: string): string {
-  try {
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString("en-US", {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    });
-  } catch {
-    return dateStr;
-  }
-}
-
-function stripHtml(html: string): string {
-  return html
-    .replace(/<[^>]*>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 function CmsNewsCard({
@@ -274,7 +139,8 @@ function CmsNewsCard({
   const hasYoutube = media.type === "YOUTUBE" && Boolean(media.embedUrl);
 
   const excerpt = stripHtml(post.content);
-  const destinationHref = post.href || `/college-news/${post.slug}`;
+  const date = postDate(post);
+  const href = `/college-news/${post.slug}`;
 
   return (
     <motion.div variants={itemVariants}>
@@ -289,7 +155,7 @@ function CmsNewsCard({
       >
         <div className="relative aspect-video w-full overflow-hidden bg-[var(--bits-surface-muted)]">
           {hasYoutube ? (
-            <YouTubeFacade embedUrl={media.embedUrl!} title={post.title} />
+            <YouTubePlayer embedUrl={media.embedUrl!} title={post.title} />
           ) : hasVideo ? (
             <LocalVideo src={media.url!} title={post.title} />
           ) : hasImage ? (
@@ -313,10 +179,15 @@ function CmsNewsCard({
               </div>
             </div>
           )}
+          {post.event && (
+            <span className="pointer-events-none absolute left-4 top-4 z-10 rounded-pill bg-[var(--bits-green-solid)] px-3 py-1 text-xs font-semibold text-white">
+              Event
+            </span>
+          )}
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/20 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
         </div>
 
-        <div className="flex flex-1 flex-col justify-center p-7">
+        <div className="flex flex-1 flex-col p-7">
           <div className="mb-3 inline-flex items-center gap-2">
             <svg
               className="h-4 w-4 text-bits-green"
@@ -332,146 +203,161 @@ function CmsNewsCard({
               <line x1="8" y1="2" x2="8" y2="6" />
               <line x1="3" y1="10" x2="21" y2="10" />
             </svg>
-            <span className="text-sm font-semibold text-bits-green-dark">
-              {formatDate(post.publishedDate)}
-            </span>
+            <time
+              dateTime={date.dateTime}
+              className="text-sm font-semibold text-bits-green-dark dark:text-bits-green"
+            >
+              {date.label}
+            </time>
           </div>
 
           <h2 className="break-words text-3xl font-bold text-bits-heading transition-colors duration-300 group-hover:text-bits-green">
-            {post.title}
+            <Link href={href}>{post.title}</Link>
           </h2>
 
-          <p
-            className={`mt-3 text-base leading-relaxed text-bits-text ${
-              post.noButton ? "whitespace-pre-line" : "line-clamp-4"
-            }`}
-          >
+          {post.event?.location && (
+            <p className="mt-2 flex items-center gap-2 text-sm text-bits-muted">
+              <MapPin className="h-4 w-4 shrink-0 text-bits-green" aria-hidden />
+              {post.event.location}
+            </p>
+          )}
+
+          <p className="mt-3 line-clamp-4 text-base leading-relaxed text-bits-text">
             {excerpt}
           </p>
 
-          {!post.noButton && (
-            <div className="mt-auto pt-6">
-              <Link
-                href={destinationHref}
-                className="btn-outline-green inline-block transition-transform duration-200 hover:scale-105 active:scale-95"
-                target={destinationHref.startsWith("http") ? "_blank" : undefined}
-                rel={destinationHref.startsWith("http") ? "noopener noreferrer" : undefined}
-              >
-                <span className="sr-only">{post.title}: </span>
-                Read More
-              </Link>
-            </div>
-          )}
+          <div className="mt-auto pt-6">
+            <Link
+              href={href}
+              className="btn-outline-green inline-block transition-transform duration-200 hover:scale-105 active:scale-95"
+            >
+              <span className="sr-only">{post.title}: </span>
+              Read More
+            </Link>
+          </div>
         </div>
       </motion.div>
     </motion.div>
   );
 }
 
-function Pagination({
-  current,
-  total,
-  onChange,
-}: {
-  current: number;
-  total: number;
-  onChange: (page: number) => void;
-}) {
-  if (total <= 1) return null;
+/** First, last, and the pages around the current one; 0 marks a gap. */
+function visiblePages(current: number, total: number): number[] {
+  const pages: number[] = [];
+  for (let page = 1; page <= total; page += 1) {
+    if (page === 1 || page === total || Math.abs(page - current) <= 1) {
+      pages.push(page);
+    } else if (pages[pages.length - 1] !== 0) {
+      pages.push(0);
+    }
+  }
+  return pages;
+}
+
+const pageButton =
+  "flex h-10 w-10 items-center justify-center rounded-xl text-sm font-medium transition";
+const pageButtonIdle =
+  "border border-slate-200 text-bits-text hover:border-bits-green hover:text-bits-green dark:border-gray-700 dark:hover:border-bits-green";
+
+function Pagination({ current, hrefs }: { current: number; hrefs: string[] }) {
+  if (hrefs.length <= 1) return null;
+
+  const step = (page: number, label: string, icon: React.ReactNode) =>
+    hrefs[page - 1] ? (
+      <Link
+        href={hrefs[page - 1]}
+        aria-label={label}
+        className={`${pageButton} ${pageButtonIdle}`}
+      >
+        {icon}
+      </Link>
+    ) : (
+      <span aria-hidden className={`${pageButton} ${pageButtonIdle} pointer-events-none opacity-30`}>
+        {icon}
+      </span>
+    );
 
   return (
     <nav
-      className="mt-14 flex items-center justify-center gap-2"
+      className="mt-14 flex flex-wrap items-center justify-center gap-2"
       aria-label="News pagination"
     >
-      <button
-        type="button"
-        onClick={() => onChange(current - 1)}
-        disabled={current === 1}
-        className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-bits-muted transition hover:border-bits-green hover:text-bits-green disabled:cursor-not-allowed disabled:opacity-30 dark:border-gray-700 dark:hover:border-bits-green"
-        aria-label="Previous page"
-      >
-        <ChevronLeft className="h-5 w-5" />
-      </button>
-
-      {Array.from({ length: total }, (_, i) => i + 1).map((page) => (
-        <button
-          key={page}
-          type="button"
-          onClick={() => onChange(page)}
-          className={`flex h-10 w-10 items-center justify-center rounded-xl text-sm font-medium transition ${
-            page === current
-              ? "bg-bits-green text-white shadow-sm"
-              : "border border-slate-200 text-bits-text hover:border-bits-green hover:text-bits-green dark:border-gray-700 dark:hover:border-bits-green"
-          }`}
-          aria-current={page === current ? "page" : undefined}
-          aria-label={`Page ${page}`}
-        >
-          {page}
-        </button>
-      ))}
-
-      <button
-        type="button"
-        onClick={() => onChange(current + 1)}
-        disabled={current === total}
-        className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-bits-muted transition hover:border-bits-green hover:text-bits-green disabled:cursor-not-allowed disabled:opacity-30 dark:border-gray-700 dark:hover:border-bits-green"
-        aria-label="Next page"
-      >
-        <ChevronRight className="h-5 w-5" />
-      </button>
+      {step(current - 1, "Previous page", <ChevronLeft className="h-5 w-5" />)}
+      {visiblePages(current, hrefs.length).map((page, index) =>
+        page === 0 ? (
+          <span key={`gap-${index}`} className="px-1 text-bits-muted">
+            …
+          </span>
+        ) : (
+          <Link
+            key={page}
+            href={hrefs[page - 1]}
+            aria-current={page === current ? "page" : undefined}
+            aria-label={`Page ${page}`}
+            className={`${pageButton} ${
+              page === current
+                ? "bg-[var(--bits-green-solid)] text-white shadow-sm"
+                : pageButtonIdle
+            }`}
+          >
+            {page}
+          </Link>
+        ),
+      )}
+      {step(current + 1, "Next page", <ChevronRight className="h-5 w-5" />)}
     </nav>
   );
 }
 
-function EmptyState() {
+function Message({ title, body }: { title: string; body: string }) {
   return (
     <div className="flex flex-col items-center justify-center py-20 text-center">
-      <Newspaper className="mb-4 h-12 w-12 text-bits-green/50" />
-      <h2 className="text-xl font-semibold text-bits-heading">No posts yet</h2>
-      <p className="mt-2 text-sm text-bits-muted">
-        Check back soon for the latest news and events.
-      </p>
+      <Newspaper className="mb-4 h-12 w-12 text-bits-green/50" aria-hidden />
+      <h2 className="text-xl font-semibold text-bits-heading">{title}</h2>
+      <p className="mt-2 text-sm text-bits-muted">{body}</p>
     </div>
   );
 }
 
 export function CmsNewsList({
   posts,
-  totalPages,
+  emptyLabel,
   currentPage,
-  onPageChange,
+  pageHrefs,
 }: Props) {
+  if (posts === null) {
+    return (
+      <Message
+        title="News & Events is temporarily unavailable"
+        body="Please try again in a few minutes."
+      />
+    );
+  }
+
   if (posts.length === 0) {
-    return <EmptyState />;
+    return (
+      <Message
+        title={`No ${emptyLabel} to show`}
+        body="Check back soon for updates from BITS College."
+      />
+    );
   }
 
   return (
     <div>
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={currentPage}
-          variants={containerVariants}
-          initial="hidden"
-          animate="visible"
-          exit={{ opacity: 1, y: -8, transition: { duration: 0.15 } }}
-          className="grid gap-10 sm:grid-cols-2"
-        >
-          {posts.map((post, index) => (
-            <CmsNewsCard
-              key={`${post.postId}-${post.slug}`}
-              post={post}
-              index={index}
-            />
-          ))}
-        </motion.div>
-      </AnimatePresence>
+      <motion.div
+        key={pageHrefs[currentPage - 1]}
+        variants={containerVariants}
+        initial="hidden"
+        animate="visible"
+        className="grid gap-10 sm:grid-cols-2"
+      >
+        {posts.map((post, index) => (
+          <CmsNewsCard key={post.postId} post={post} index={index} />
+        ))}
+      </motion.div>
 
-      <Pagination
-        current={currentPage}
-        total={totalPages}
-        onChange={onPageChange}
-      />
+      <Pagination current={currentPage} hrefs={pageHrefs} />
     </div>
   );
 }

@@ -1,6 +1,10 @@
 import type { MetadataRoute } from "next";
 import { SITE } from "@/lib/constants/site";
-import { getAllPublishedSlugs } from "@/lib/cms";
+import { getAllPosts } from "@/lib/cms";
+
+// Rendered on request (CMS responses are cached), so an image built without
+// access to the CMS does not ship a sitemap with no news in it.
+export const dynamic = "force-dynamic";
 
 const staticPages: string[] = [
   "who-we-are",
@@ -29,7 +33,8 @@ const staticPages: string[] = [
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const siteUrl = SITE.url.replace(/\/$/, "");
-  const cmsSlugs = await getAllPublishedSlugs();
+  // A CMS outage must not take the rest of the sitemap down with it.
+  const posts = await getAllPosts().catch(() => []);
 
   const staticEntries: MetadataRoute.Sitemap = [
     { url: siteUrl, changeFrequency: "weekly", priority: 1 },
@@ -40,8 +45,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     })),
   ];
 
-  const newsEntries: MetadataRoute.Sitemap = cmsSlugs.map((slug) => ({
-    url: `${siteUrl}/college-news/${slug}`,
+  const newsEntries: MetadataRoute.Sitemap = posts.map((post) => ({
+    url: `${siteUrl}/college-news/${post.slug}`,
+    lastModified: post.updatedAt,
     changeFrequency: "weekly" as const,
     priority: 0.65,
   }));

@@ -25,20 +25,30 @@ export type CmsReadMore = {
   updatedAt: string;
 };
 
+export type CmsPostType = "NEWS" | "EVENT";
+
+/** Calendar date (YYYY-MM-DD) and 24-hour time (HH:MM), Addis Ababa local. */
+export type CmsEvent = {
+  startDate: string;
+  startTime: string | null;
+  endDate: string | null;
+  endTime: string | null;
+  location: string | null;
+};
+
 export type CmsPostListItem = {
   postId: number;
-  adminId: number;
+  type: CmsPostType;
   title: string;
   content: string;
   publishedDate: string;
   slug: string;
   hasReadMore: boolean;
-  isDeleted: boolean;
+  /** Set when type is "EVENT", otherwise null. */
+  event: CmsEvent | null;
   media: CmsPostMedia;
   createdAt: string;
   updatedAt: string;
-  href?: string;
-  noButton?: boolean;
 };
 
 export type CmsPostDetail = CmsPostListItem & {

@@ -1,8 +1,9 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
-import { getPublishedPosts } from "@/lib/cms";
-import { CmsNewsPage } from "./CmsNewsPage";
-
-export const revalidate = 60; // ISR: revalidate every 60 seconds
+import Link from "next/link";
+import { CmsNewsList } from "@/components/news/CmsNewsList";
+import { tryGetPosts } from "@/lib/cms";
+import type { CmsPostType } from "@/lib/cms-types";
 
 export const metadata: Metadata = {
   title: "News & Events",
@@ -12,19 +13,71 @@ export const metadata: Metadata = {
 
 const ITEMS_PER_PAGE = 6;
 
+type Filter = {
+  param: string | null;
+  label: string;
+  emptyLabel: string;
+  type?: CmsPostType;
+};
+
+const FILTERS: Filter[] = [
+  { param: null, label: "All", emptyLabel: "news or events" },
+  { param: "news", label: "News", emptyLabel: "news", type: "NEWS" },
+  { param: "events", label: "Events", emptyLabel: "events", type: "EVENT" },
+];
+
+function listHref(param: string | null, page = 1): string {
+  const query = new URLSearchParams();
+  if (param) query.set("type", param);
+  if (page > 1) query.set("page", String(page));
+  return query.size > 0 ? `/college-news?${query}` : "/college-news";
+}
+
+async function NewsList({ filter, page }: { filter: Filter; page: number }) {
+  const result = await tryGetPosts({
+    type: filter.type,
+    page,
+    limit: ITEMS_PER_PAGE,
+  });
+
+  return (
+    <CmsNewsList
+      posts={result?.posts ?? null}
+      emptyLabel={filter.emptyLabel}
+      currentPage={page}
+      pageHrefs={Array.from(
+        { length: Math.ceil((result?.total ?? 0) / ITEMS_PER_PAGE) },
+        (_, i) => listHref(filter.param, i + 1),
+      )}
+    />
+  );
+}
+
+function ListSkeleton() {
+  return (
+    <div
+      className="grid gap-10 sm:grid-cols-2"
+      role="status"
+      aria-label="Loading news and events"
+    >
+      {[0, 1].map((i) => (
+        <div
+          key={i}
+          className="h-[28rem] animate-pulse rounded-2xl bg-[var(--bits-surface-muted)]"
+        />
+      ))}
+    </div>
+  );
+}
+
 export default async function CollegeNewsPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ page?: string }>;
+  searchParams: Promise<{ page?: string; type?: string }>;
 }) {
-  const params = searchParams ? await searchParams : {};
-  const page = Math.max(1, Number(params.page) || 1);
-
-  const result = await getPublishedPosts(page, ITEMS_PER_PAGE);
-  const totalPages = Math.max(
-    1,
-    Math.ceil(result.pagination.total / ITEMS_PER_PAGE),
-  );
+  const params = await searchParams;
+  const page = Math.max(1, Math.floor(Number(params.page)) || 1);
+  const filter = FILTERS.find((f) => f.param === params.type) ?? FILTERS[0];
 
   return (
     <div className="min-h-screen bg-[var(--bits-page)] text-bits-heading">
@@ -50,12 +103,31 @@ export default async function CollegeNewsPage({
           </div>
         </section>
 
-        <section className="mx-auto w-full max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
-          <CmsNewsPage
-            initialPosts={result.posts}
-            initialTotalPages={totalPages}
-            initialPage={page}
-          />
+        <section className="mx-auto w-full max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
+          <nav
+            aria-label="Filter news and events"
+            className="mb-10 flex justify-center gap-2"
+          >
+            {FILTERS.map((f) => (
+              <Link
+                key={f.label}
+                href={listHref(f.param)}
+                scroll={false}
+                aria-current={f === filter ? "page" : undefined}
+                className={`rounded-pill px-5 py-2 text-sm font-medium transition ${
+                  f === filter
+                    ? "bg-[var(--bits-green-solid)] text-white"
+                    : "border border-slate-200 text-bits-text hover:border-bits-green hover:text-bits-green dark:border-gray-700"
+                }`}
+              >
+                {f.label}
+              </Link>
+            ))}
+          </nav>
+
+          <Suspense key={`${filter.param}-${page}`} fallback={<ListSkeleton />}>
+            <NewsList filter={filter} page={page} />
+          </Suspense>
         </section>
       </div>
     </div>

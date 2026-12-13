@@ -1,24 +1,29 @@
 /**
- * CMS API client — server-side only.
- * Talks to BITS-CMS with seamless fallback to static curated content
- * if the CMS API is offline, unreachable, or empty.
+ * CMS API client, server-side only.
+ *
+ * All news and events come from the BITS CMS, which only ever returns
+ * published content here. Responses are cached under one tag: the CMS calls
+ * /api/revalidate whenever something changes, so edits show up on the next page
+ * view. REVALIDATE_SECONDS is the fallback if that call never arrives.
  */
 import type {
-  CmsPostListItem,
-  CmsPostDetail,
-  CmsPaginatedEnvelope,
   CmsEnvelope,
-  CmsPostMedia,
-  CmsReadMoreMedia,
+  CmsPaginatedEnvelope,
+  CmsPostDetail,
+  CmsPostListItem,
+  CmsPostType,
 } from "./cms-types";
-import { STATIC_NEWS_POSTS } from "./constants/news";
+
+export const CMS_CACHE_TAG = "cms";
+const REVALIDATE_SECONDS = 60;
+const FETCH_TIMEOUT_MS = 5_000;
+const MAX_PAGE_SIZE = 50; // enforced by the CMS
 
 export function getCmsApiUrl(): string {
-  return process.env.CMS_API_URL ?? "http://localhost:3000";
+  return (process.env.CMS_API_URL || "http://localhost:3000").replace(/\/$/, "");
 }
-const FETCH_TIMEOUT_MS = 3_500;
 
-export class CmsError extends Error {
+class CmsError extends Error {
   public readonly status: number;
   public readonly code: string;
 
@@ -31,198 +36,99 @@ export class CmsError extends Error {
 }
 
 async function cmsFetch<T>(path: string): Promise<T> {
-  const url = `${getCmsApiUrl()}${path}`;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  let res: Response;
 
   try {
-    const res = await fetch(url, {
-      signal: controller.signal,
+    res = await fetch(`${getCmsApiUrl()}${path}`, {
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       headers: { Accept: "application/json" },
-      next: { revalidate: 60 },
+      next: { revalidate: REVALIDATE_SECONDS, tags: [CMS_CACHE_TAG] },
     });
-
-    if (!res.ok) {
-      let code = "CMS_ERROR";
-      let message = `CMS returned ${res.status}`;
-
-      try {
-        const body = await res.json();
-        code = body.code ?? code;
-        message = body.message ?? message;
-      } catch {
-        // response wasn't JSON
-      }
-
-      throw new CmsError(res.status, code, message);
-    }
-
-    return (await res.json()) as T;
   } catch (error) {
-    if (error instanceof CmsError) throw error;
-
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw new CmsError(504, "CMS_TIMEOUT", "CMS request timed out");
-    }
-
     throw new CmsError(
       502,
       "CMS_UNREACHABLE",
       error instanceof Error ? error.message : "CMS is unreachable",
     );
-  } finally {
-    clearTimeout(timeout);
   }
-}
 
-// ─── URL resolution ──────────────────────────────────────────────────────────
-
-function resolveMediaUrl(url: string | null): string | null {
-  if (!url) return null;
-  if (url.startsWith("http")) return url;
-  if (url.startsWith("/api/media")) {
-    const baseUrl = getCmsApiUrl();
-    return `${baseUrl}${url}`;
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as {
+      code?: string;
+      message?: string;
+    } | null;
+    throw new CmsError(
+      res.status,
+      body?.code ?? "CMS_ERROR",
+      body?.message ?? `CMS returned ${res.status}`,
+    );
   }
-  if (url.startsWith("/")) return url;
-  const baseUrl = getCmsApiUrl();
-  return `${baseUrl}/${url}`;
+
+  return (await res.json()) as T;
 }
 
-function resolveContentMedia(html: string): string {
-  if (!html) return html;
-  const baseUrl = getCmsApiUrl();
-  return html.replace(/src=["']\/api\/media\/(\d+)["']/g, `src="${baseUrl}/api/media/$1"`);
-}
+// Media URLs arrive as /api/media/:id and are left relative on purpose: this
+// site proxies that path (src/app/api/media/[id]), so visitors' browsers never
+// need to reach the CMS host and the CSP can stay on 'self'.
 
-function resolvePostMedia(media: CmsPostMedia): CmsPostMedia {
-  return { ...media, url: resolveMediaUrl(media.url) };
-}
-
-function resolveReadMoreMedia(media: CmsReadMoreMedia): CmsReadMoreMedia {
-  return { ...media, url: resolveMediaUrl(media.url) };
-}
-
-function resolvePostListItem(post: CmsPostListItem): CmsPostListItem {
-  return {
-    ...post,
-    content: resolveContentMedia(post.content),
-    media: resolvePostMedia(post.media),
-  };
-}
-
-function resolvePostDetail(post: CmsPostDetail): CmsPostDetail {
-  return {
-    ...resolvePostListItem(post),
-    readMore: post.readMore
-      ? {
-          ...post.readMore,
-          content: resolveContentMedia(post.readMore.content),
-          media: post.readMore.media.map(resolveReadMoreMedia),
-        }
-      : null,
-  };
-}
-
-// ─── Fallback Helpers ────────────────────────────────────────────────────────
-
-function paginateFallback(page: number, limit: number) {
-  const start = (page - 1) * limit;
-  const posts = STATIC_NEWS_POSTS.slice(start, start + limit);
-  return {
-    posts,
-    pagination: {
-      page,
-      limit,
-      total: STATIC_NEWS_POSTS.length,
-    },
-    isFallback: true,
-  };
-}
-
-function findStaticPostBySlug(slug: string): CmsPostDetail | null {
-  const found = STATIC_NEWS_POSTS.find((p) => p.slug === slug);
-  if (!found) return null;
-
-  return {
-    ...found,
-    readMore: null,
-  };
-}
-
-// ─── Public API ──────────────────────────────────────────────────────────────
-
-export async function getPublishedPosts(
+export async function getPosts({
+  type,
+  when,
   page = 1,
   limit = 6,
-): Promise<{
-  posts: CmsPostListItem[];
-  pagination: { page: number; limit: number; total: number };
-  isFallback: boolean;
-}> {
+}: {
+  type?: CmsPostType;
+  when?: "upcoming" | "past";
+  page?: number;
+  limit?: number;
+} = {}): Promise<{ posts: CmsPostListItem[]; total: number }> {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
+  if (type) params.set("type", type);
+  if (when) params.set("when", when);
+
+  const res = await cmsFetch<CmsPaginatedEnvelope<CmsPostListItem[]>>(
+    `/api/posts?${params}`,
+  );
+
+  return { posts: res.data, total: res.pagination.total };
+}
+
+/** Same as getPosts, but null instead of throwing when the CMS is unavailable. */
+export async function tryGetPosts(options: Parameters<typeof getPosts>[0]) {
   try {
-    const res = await cmsFetch<CmsPaginatedEnvelope<CmsPostListItem[]>>(
-      `/api/posts?page=${page}&limit=${limit}`,
-    );
-
-    if (Array.isArray(res.data) && res.data.length > 0) {
-      return {
-        posts: res.data.map(resolvePostListItem),
-        pagination: res.pagination,
-        isFallback: false,
-      };
-    }
-
-    // CMS is up but empty -> use static curated posts
-    return paginateFallback(page, limit);
+    return await getPosts(options);
   } catch (error) {
-    // CMS is down, timing out, or misconfigured -> seamless fallback
-    console.warn(
-      `[CMS] Unable to fetch posts (${error instanceof Error ? error.message : "error"}), using fallback content.`,
+    console.error(
+      `[CMS] Could not load posts: ${error instanceof Error ? error.message : error}`,
     );
-    return paginateFallback(page, limit);
+    return null;
   }
 }
 
-export async function getPostBySlug(slug: string): Promise<CmsPostDetail> {
+/** Null when there is no published post with this slug. Throws on an outage. */
+export async function getPostBySlug(
+  slug: string,
+): Promise<CmsPostDetail | null> {
   try {
     const res = await cmsFetch<CmsEnvelope<CmsPostDetail>>(
       `/api/posts/${encodeURIComponent(slug)}`,
     );
-
-    if (res.data) {
-      return resolvePostDetail(res.data);
-    }
+    return res.data;
   } catch (error) {
-    // If post not found on CMS or CMS is down, check fallback static posts
-    const staticPost = findStaticPostBySlug(slug);
-    if (staticPost) return staticPost;
-
-    if (error instanceof CmsError) throw error;
-    throw new CmsError(404, "NOT_FOUND", "Post not found");
+    if (error instanceof CmsError && error.status === 404) return null;
+    throw error;
   }
-
-  const staticPost = findStaticPostBySlug(slug);
-  if (staticPost) return staticPost;
-
-  throw new CmsError(404, "NOT_FOUND", "Post not found");
 }
 
-export async function getAllPublishedSlugs(): Promise<string[]> {
-  const staticSlugs = STATIC_NEWS_POSTS.map((p) => p.slug);
+export async function getAllPosts(): Promise<CmsPostListItem[]> {
+  const all: CmsPostListItem[] = [];
 
-  try {
-    const res = await cmsFetch<CmsPaginatedEnvelope<CmsPostListItem[]>>(
-      `/api/posts?page=1&limit=500`,
-    );
-
-    if (Array.isArray(res.data) && res.data.length > 0) {
-      const cmsSlugs = res.data.map((p) => p.slug);
-      return Array.from(new Set([...cmsSlugs, ...staticSlugs]));
-    }
-  } catch {
-    // return static slugs if CMS unreachable
+  for (let page = 1; ; page += 1) {
+    const { posts, total } = await getPosts({ page, limit: MAX_PAGE_SIZE });
+    all.push(...posts);
+    if (posts.length === 0 || all.length >= total) return all;
   }
-
-  return Array.from(new Set(staticSlugs));
 }

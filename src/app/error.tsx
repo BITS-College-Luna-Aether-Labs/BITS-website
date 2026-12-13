@@ -6,10 +6,8 @@ import { AlertTriangle, Home } from "lucide-react";
 
 export default function Error({
   error,
-  reset,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
 }) {
   useEffect(() => {
     console.error(error);
@@ -32,7 +30,8 @@ export default function Error({
         </p>
         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
           <button
-            onClick={reset}
+            // reset() would re-render the failed result without asking the server again.
+            onClick={() => window.location.reload()}
             className="btn-solid-green"
           >
             Try again

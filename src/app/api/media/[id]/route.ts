@@ -8,7 +8,7 @@ export async function GET(
   const { id } = await params;
   const mediaId = Number(id);
 
-  if (!Number.isInteger(mediaId) || mediaId <= 0) {
+  if (!Number.isInteger(mediaId) || mediaId <= 0 || mediaId > 2_147_483_647) {
     return new NextResponse("Invalid media id", { status: 400 });
   }
 
@@ -24,13 +24,17 @@ export async function GET(
 
     const cmsRes = await fetch(cmsUrl, {
       headers: forwardHeaders,
+      signal: request.signal,
     });
 
     if (cmsRes.status === 304) {
       return new NextResponse(null, { status: 304 });
     }
 
-    const headers = new Headers();
+    const headers = new Headers({
+      // Opened directly, a file must never run as a page on this domain.
+      "content-security-policy": "default-src 'none'; sandbox",
+    });
     const contentType = cmsRes.headers.get("content-type");
     const contentLength = cmsRes.headers.get("content-length");
     const cacheControl = cmsRes.headers.get("cache-control");
